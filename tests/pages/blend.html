@@ -1,0 +1,68 @@
+<!doctype html><html><head><meta charset="utf-8"><title>blend</title>
+<style>
+body{background:#fff;color:#111;margin:20px}
+img{display:block;width:100px;height:100px}
+.box{background:#f6f8f9;width:100px;height:100px;margin:8px 0}
+.tile{background:#f6f8f9;width:120px;height:120px;padding:10px;box-sizing:border-box;margin:8px 0}
+.pair{background:#f6f8f9;width:200px;height:100px;display:flex;margin:8px 0}
+.grad{background:linear-gradient(#f6f8f9,#eef0f2);width:100px;height:100px;margin:8px 0}
+.mul{mix-blend-mode:multiply}
+.mul::after{mix-blend-mode:multiply}
+.card{background:#f6f8f9;padding:8px;color:#333;width:200px;margin:8px 0}
+.brand{background:#3366cc;width:100px;height:100px}
+.native{background:#0b0d10;width:100px;height:100px}
+.own{background:#1a1a1a;width:100px;height:100px}
+.swatch{mix-blend-mode:multiply}
+.box.ownOverride{background:#1a1a1a}
+:root{--own-dark:#1a1a1a}
+.vbox{background:var(--own-dark);width:100px;height:100px;margin:8px 0}
+#frameText{margin-bottom:40px}  /* room for the label added below its photo */
+.duo{position:relative}
+.duo img{position:absolute;top:0;left:0}
+.card img{display:inline-block;width:24px;height:24px;vertical-align:middle}
+</style></head>
+<body>
+<p>Product photos drawn on white with a darkening blend mode, the way shops hide the white.</p>
+<div class="box" id="frame"><picture><img id="photo1" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></picture></div>
+<div class="box" id="frame3"><img id="photo4" alt="" style="mix-blend-mode:darken" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="tile" id="tile"><img id="photo7" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="pair" id="pair"><img id="photo9" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"><img id="photo10" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="grad" id="grad"><img id="photo11" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="card" id="card"><img id="swatch" alt="" class="swatch" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"> Silber</div>
+<div class="card" id="card2"><img id="swatch2" alt="" style="mix-blend-mode:multiply" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"> Inline</div>
+<div class="card" id="card3"><img id="swatch3" alt="" class="swatch" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"> Unblended later</div>
+<div class="brand" id="brand"><img id="photo3" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="native" id="native"><img id="photo6" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="own" id="own"><img id="photo8" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="own" id="lateBox"><img id="photo12" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="box" id="frame4"><img id="photo5" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="box" id="frameBurn"><img id="photo14" alt="" style="mix-blend-mode:color-burn" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="box" id="frameText"><img id="photo15" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="box" id="frameOwn"><img id="photo16" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="box duo" id="frameDuo"><img id="photo19" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"><img id="photo20" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<!-- Documented limits of darkenedByUs: these boxes are the site's own dark, yet count as ours. -->
+<div class="box ownOverride" id="ownOverride"><img id="photo17" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div class="vbox" id="vbox"><img id="photo18" alt="" class="mul" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='white'/%3E%3Ccircle cx='50' cy='50' r='30' fill='%23334'/%3E%3C/svg%3E"></div>
+<div id="later"></div>
+<script>
+setTimeout(() => {
+  const d = document.createElement("div");
+  d.className = "box"; d.id = "frame2";
+  const img = document.getElementById("photo1").cloneNode();
+  img.id = "photo2";
+  d.append(img);
+  document.getElementById("later").append(d);
+  // The page stops blending these: their overrides must stop applying.
+  document.getElementById("photo5").classList.remove("mul");
+  document.getElementById("swatch3").classList.remove("swatch");
+  // A box of the site's own dark colour turns light: now it is one we darken.
+  document.getElementById("lateBox").className = "box";
+  // A framed box gets text: no longer a frame. A framed box turns the site's own dark: no longer ours.
+  const label = document.createElement("span"); label.textContent = "Neu";
+  document.getElementById("frameText").append(label);
+  document.getElementById("frameOwn").className = "own";
+  // Of two photos framed by one box (a main and a hover image), one goes: the other still needs the frame.
+  document.getElementById("photo19").remove();
+}, 1500);
+</script>
+</body></html>

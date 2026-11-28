@@ -15,6 +15,11 @@ const STAT_LABELS = [
   ["rules", "Rules copied"], ["variables", "CSS variables"], ["dropped", "Colours skipped"],
   ["inline", "Inline styles"], ["shadowRoots", "Web components"], ["fixes", "Readability fixes"],
   ["buildMs", "Build time (ms)"], ["darkAtMs", "Dark after page start (ms)"], ["checkMs", "Background check (ms)"],
+  ["blends", "Blended images fixed"], ["blendWaiting", "Blended images waiting"],
+  ["blendSelectors", "Blend rules watched"], ["blendSelectorsSkipped", "Blend rules skipped"],
+  ["blendCssBytes", "Blend overrides (bytes)"], ["blendsDropped", "Blend overrides freed"],
+  ["blendRuns", "Blend checks run"], ["blendMs", "Blend check, last (ms)"], ["blendMaxMs", "Blend check, worst (ms)"],
+  ["blendLayoutMs", "Layout the blend check waited for (ms)"],
 ];
 
 async function main() {

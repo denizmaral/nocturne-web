@@ -41,5 +41,10 @@ return (() => {
     photoFilter: photo ? getComputedStyle(photo).filter : null,
     placeholder: !!document.getElementById("nocturne-web-placeholder"),
     frames: document.documentElement.getAttribute("data-frames"),
+    gradImage: document.getElementById("grad") && getComputedStyle(document.getElementById("grad")).backgroundImage,
+    addMs: document.documentElement.getAttribute("data-add-ms"),
+    gridWhite: [...document.querySelectorAll("#grid .box")].filter((b) => getComputedStyle(b).backgroundColor === "rgb(255, 255, 255)").length,
+    blend: Object.fromEntries(["frame", "frame2", "frame3", "frame4", "tile", "pair", "grad", "card", "card2", "card3", "brand", "native", "own", "lateBox", "lateSheet", "frameBurn", "frameText", "frameOwn", "ownOverride", "vbox", "frameDuo"].map((id) => [id, document.getElementById(id) && rgba(getComputedStyle(document.getElementById(id)).backgroundColor)])
+      ),
   };
 })();

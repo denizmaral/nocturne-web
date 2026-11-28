@@ -50,6 +50,8 @@ Regular Firefox only installs extensions signed by Mozilla, except in its Develo
 - Parts of a page that sit on a background image keep their original colours, because Nocturne Web can't tell how light the image is.
 - Colours drawn on a canvas aren't converted.
 - The readability check doesn't yet look inside web components (shadow DOM), although their styles are darkened like the rest of the page.
+- Product photos blended into a light box (`mix-blend-mode: multiply` and similar) are kept visible, but not inside web components, and not when the blend comes from a rule nested inside another rule.
+- To tell whether it darkened the box behind such a photo, Nocturne Web checks whether one of its darkened rules matches the box. A box the site itself makes dark (with a rule that wins over a light one, or with a CSS variable) can still count, and then turns white so the photo shows. On a page that is already dark and darkened anyway (**Darken anyway**), this can turn some of the site's own dark boxes white.
 - Browser pages such as `about:` pages and add-on stores can't be changed by any extension.
 
 ## Development
@@ -60,7 +62,7 @@ python3 tests/run.py                   # end-to-end tests in headless Zen (needs
 ./scripts/build.sh                     # builds dist/nocturne-web-<version>.xpi
 ```
 
-The end-to-end tests load each page in `tests/pages` twice, without and with the extension. Every piece of text must come out as the exact dark version of its original colours (`src/color.js`), stay readable, and images must stay untouched. One page checks that styles added from JavaScript turn dark before the next frame. The pages cover web components (open, closed, nested, late-defined and slotted), CSS variables (including channel-style variables like Tailwind's and shadcn/ui's), stylesheets from other domains, `@import`, `@layer`, nested CSS, inline styles, SVG, styles added later by scripts, and strict Content Security Policies.
+The end-to-end tests load each page in `tests/pages` twice, without and with the extension. Every piece of text must come out as the exact dark version of its original colours (`src/color.js`), stay readable, and images must stay untouched. One page checks that styles added from JavaScript turn dark before the next frame. The pages cover web components (open, closed, nested, late-defined and slotted), CSS variables (including channel-style variables like Tailwind's and shadcn/ui's), stylesheets from other domains, `@import`, `@layer`, nested CSS, inline styles, SVG, product photos blended into a light box with `mix-blend-mode: multiply`, styles added later by scripts, and strict Content Security Policies.
 
 ## Disclaimer
 

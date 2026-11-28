@@ -19,6 +19,29 @@
   const DYNAMIC_ID = "nocturne-web-elements";
   const PLACEHOLDER_ID = "nocturne-web-placeholder";
   const OWN_IDS = new Set([STYLE_ID, DYNAMIC_ID, PLACEHOLDER_ID]);
+  const BLEND_ATTR = "data-nw-blend";
+  // Blend modes that only work on a light backdrop: shops draw product photos on white with
+  // mix-blend-mode: multiply in a grey box, so the white takes the grey. On a dark backdrop each
+  // of these takes the photo to nearly black (CSS Compositing 1: multiply cb * cs, darken
+  // min(cb, cs), color-burn 1 - min(1, (1 - cb) / cs) are all small for a small cb).
+  const DARKENING = /^\s*(?:multiply|darken|color-burn)\s*$/i;
+  // Of those, the modes for which a white backdrop leaves the photo unchanged, B(1, cs) = cs:
+  // multiply (1 * cs) and darken (min(1, cs)). Not color-burn: B(1, cs) = 1, the photo would vanish.
+  const WHITE_KEEPS_PHOTO = /^\s*(?:multiply|darken)\s*$/i;
+  const BLEND_NEUTRAL = "#fff";
+  // Elements whose style attribute sets a blend mode (rules are found while copying stylesheets).
+  const INLINE_BLEND = '[style*="mix-blend-mode"]';
+  // What a blend pass looks at, from least to most: what was added (and photos that loaded), the
+  // whole document after a rebuild (new rules), or that and every override and waiting element
+  // (the poll).
+  const SCAN = { added: 0, document: 1, full: 2 };
+  // The common "visually hidden" pattern draws a screen-reader label 1px by 1px.
+  const VISUALLY_HIDDEN_PX = 1;
+  // A background more opaque than this hides what is behind it.
+  const OPAQUE_ALPHA = 0.5;
+  const WAIT = Symbol("wait");
+  // Declarations that paint an element's background (what a blended photo sits on).
+  const BACKGROUND = /^background(?:-color|-image)?$/;
 
   // Longhands we darken, and the role of their colours.
   const ROLE = {
@@ -45,10 +68,22 @@
 
   const cache = new Map();
 
-  /** Dark version of a colour value for a role, or null to drop the copy. */
-  function convertValue(value, role) {
+  /** A colour's dark version; notes in `report` (if given) when it differs from the colour. */
+  function adjust(c, role, report) {
+    const d = c.adjusted(role);
+    if (report && d !== c) report.changed = true;
+    return d;
+  }
+
+  /**
+   * Dark version of a colour value for a role: { out, changed }. out is null to drop the copy;
+   * changed is true if a colour in it was darkened (or may be: a var() points at a dark twin).
+   */
+  function convertEntry(value, role) {
     const key = role + "|" + value;
-    if (cache.has(key)) return cache.get(key);
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const report = { changed: false };
     let out;
     const v = value.trim();
     const lower = v.toLowerCase();
@@ -56,11 +91,17 @@
       out = v;  // light-dark() follows the dark colour-scheme by itself
     } else {
       const c = lower.includes("var(") ? null : parseColor(v);
-      out = c ? c.adjusted(role).css() : rewriteTokens(v, role);
+      out = c ? adjust(c, role, report).css() : rewriteTokens(v, role, report);
     }
     if (cache.size > 20000) cache.clear();
-    cache.set(key, out);
-    return out;
+    const entry = { out, changed: report.changed };
+    cache.set(key, entry);
+    return entry;
+  }
+
+  /** Dark version of a colour value for a role, or null to drop the copy. */
+  function convertValue(value, role) {
+    return convertEntry(value, role).out;
   }
 
   /** Index just past the ")" matching the "(" at `open`. */
@@ -99,7 +140,7 @@
    * and points var() references at their dark twins. Returns null if it meets a colour
    * function it can't convert.
    */
-  function rewriteTokens(value, role) {
+  function rewriteTokens(value, role, report) {
     let out = "", i = 0;
     while (i < value.length) {
       TOKEN.lastIndex = i;
@@ -118,9 +159,10 @@
         const n = name.trim();
         let fb = "";
         if (fallback !== null) {
-          const conv = rewriteTokens(fallback, role);
+          const conv = rewriteTokens(fallback, role, report);
           fb = "," + (conv === null ? fallback : conv);
         }
+        if (n.startsWith("--") && report) report.changed = true;  // its dark twin is used
         out += n.startsWith("--") ? `var(${PREFIX[role]}${n.slice(2)},var(${n}${fb}))` : value.slice(i, end);
         i = end; continue;
       }
@@ -128,23 +170,23 @@
         const end = closingParen(value, i + tok.length - 1);
         const whole = value.slice(i, end);
         if (/var\(/i.test(whole)) {
-          const inner = rewriteTokens(whole.slice(tok.length, -1), role);
+          const inner = rewriteTokens(whole.slice(tok.length, -1), role, report);
           if (inner === null) return null;
           out += tok + inner + ")";
         } else {
           const c = parseColor(whole);
           if (!c) return null;
-          out += c.adjusted(role).css();
+          out += adjust(c, role, report).css();
         }
         i = end; continue;
       }
       if (tok[0] === "#") {
         const c = parseColor(tok);
-        out += c ? c.adjusted(role).css() : tok;  // a malformed hex is invalid CSS anyway
+        out += c ? adjust(c, role, report).css() : tok;  // a malformed hex is invalid CSS anyway
         i += tok.length; continue;
       }
       if (Object.prototype.hasOwnProperty.call(NAMED, lower) && value[i + tok.length] !== "(") {
-        out += parseColor(tok).adjusted(role).css();
+        out += adjust(parseColor(tok), role, report).css();
         i += tok.length; continue;
       }
       out += tok; i += tok.length;
@@ -207,9 +249,13 @@
     return out.join(",");
   }
 
-  /** The dark declarations for one CSSStyleDeclaration (a rule's or an element's). */
+  /**
+   * The dark declarations for one CSSStyleDeclaration (a rule's or an element's):
+   * { decls, darkensBackground } (true if a background colour in it was darkened).
+   */
   function darkDeclarations(style, stats, forceImportant) {
     const decls = [];
+    let darkensBackground = false;
     const imp = (p) => (forceImportant || style.getPropertyPriority(p) ? " !important" : "");
     const image = style.getPropertyValue("background-image");
     // Where a background image is involved we can't know how light it is: keep the colours
@@ -238,21 +284,40 @@
       const value = style.getPropertyValue(prop);
       if (value === "") { pending = true; continue; }  // part of a shorthand with var()
       if (prop === "background-image" && !/gradient\(/i.test(value)) continue;
-      const dark = keep ? value : convertValue(value, role);
+      const entry = keep ? { out: value, changed: false } : convertEntry(value, role);
+      const dark = entry.out;
       if (dark === null) { stats.dropped++; continue; }
+      if (entry.changed && BACKGROUND.test(prop)) darkensBackground = true;
       decls.push(`${prop}:${dark}${imp(prop)}`);
     }
     if (pending) {
       for (const [shorthand, role] of SHORTHANDS) {
         const value = style.getPropertyValue(shorthand);
         if (!value || !/var\(/i.test(value)) continue;
-        const dark = keep ? value : rewriteTokens(value, role);
+        const report = { changed: false };
+        const dark = keep ? value : rewriteTokens(value, role, report);
         if (dark === null) { stats.dropped++; continue; }
+        if (report.changed && BACKGROUND.test(shorthand)) darkensBackground = true;
         decls.push(`${shorthand}:${dark}${imp(shorthand)}`);
       }
     }
-    return decls;
+    return { decls, darkensBackground };
   }
+
+  /**
+   * What copying stylesheets learns besides CSS, for checkBlends: selectors of top-level rules
+   * that draw with a darkening blend mode, and of those whose background we darken.
+   */
+  const newFindings = () => ({ blend: [], darkBg: [] });
+  function addFindings(into, from) {
+    for (const key in into) into[key].push(...from[key]);
+  }
+  function sliceFindings(findings, start) {
+    const out = {};
+    for (const key in findings) out[key] = findings[key].slice(start[key]);
+    return out;
+  }
+  const findingsLength = (findings) => Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.length]));
 
   // Converted copies of top-level rules, per rule object (separately for the document and for
   // shadow roots, whose selectors are written differently). CSS-in-JS libraries add rules one
@@ -266,24 +331,29 @@
       if (!nested && "selectorText" in rule) {
         const hit = cache.get(rule);
         if (hit) {
-          css += hit.css; out.root += hit.root;
+          css += hit.css; out.root += hit.root; addFindings(out.findings, hit.findings);
           out.stats.rules += hit.rules; out.stats.variables += hit.variables; out.stats.dropped += hit.dropped;
           continue;
         }
-        const before = { css: css.length, root: out.root.length, ...out.stats };
+        const before = { css: css.length, root: out.root.length, findings: findingsLength(out.findings), ...out.stats };
         css += copyRules([rule], true, { ...out, topLevel: true, stats: out.stats, set root(v) { out.root = v; }, get root() { return out.root; } });
         cache.set(rule, {
-          css: css.slice(before.css), root: out.root.slice(before.root),
+          css: css.slice(before.css), root: out.root.slice(before.root), findings: sliceFindings(out.findings, before.findings),
           rules: out.stats.rules - before.rules, variables: out.stats.variables - before.variables, dropped: out.stats.dropped - before.dropped,
         });
         continue;
       }
       if (nested && !("selectorText" in rule) && rule.style && !("cssRules" in rule)) {
         // Declarations directly inside a nested @media (CSSNestedDeclarations).
-        const decls = darkDeclarations(rule.style, out.stats, false);
+        const { decls } = darkDeclarations(rule.style, out.stats, false);
         if (decls.length) css += decls.join(";") + ";";
       } else if ("selectorText" in rule && rule.style) {
-        const decls = darkDeclarations(rule.style, out.stats, false);
+        const { decls, darkensBackground } = darkDeclarations(rule.style, out.stats, false);
+        // A nested rule's selector is relative to its parent's: only top-level ones are findings.
+        if (!nested || out.topLevel) {
+          if (DARKENING.test(rule.style.getPropertyValue("mix-blend-mode"))) out.findings.blend.push(rule.selectorText);
+          if (darkensBackground) out.findings.darkBg.push(rule.selectorText);
+        }
         const inner = rule.cssRules && rule.cssRules.length ? copyRules(rule.cssRules, true, { ...out, topLevel: false, stats: out.stats, set root(v) { out.root = v; }, get root() { return out.root; } }) : "";
         if (!decls.length && !inner) continue;
         out.stats.rules++;
@@ -331,18 +401,30 @@
     return root && root.host ? root.host : null;
   }
 
-  /** The colour behind an element, or null if a background image is in the way. */
-  function backgroundBehind(el, win) {
+  /**
+   * The nearest element at or above `el` that paints a background: { box, color } (gradient:
+   * true for a gradient, by its first colour), or { box, image: true } if a picture is in the
+   * way, or {} if nothing paints one.
+   */
+  function backdrop(el, win) {
     for (let e = el; e && e.nodeType === 1; e = composedParent(e)) {
       const cs = win.getComputedStyle(e);
       if (cs.backgroundImage && cs.backgroundImage !== "none") {
-        if (!/gradient\(/i.test(cs.backgroundImage)) return null;
+        if (!/gradient\(/i.test(cs.backgroundImage)) return { box: e, image: true };
         const m = /rgba?\([^)]*\)/i.exec(cs.backgroundImage);
-        if (m) return parseColor(m[0]);
+        if (m) return { box: e, color: parseColor(m[0]), gradient: true };
       }
       const c = parseColor(cs.backgroundColor);
-      if (c && c.a > 0.5) return c;
+      if (c && c.a > OPAQUE_ALPHA) return { box: e, color: c };
     }
+    return {};
+  }
+
+  /** The colour behind an element, or null if a background image is in the way. */
+  function backgroundBehind(el, win) {
+    const { color, image } = backdrop(el, win);
+    if (image) return null;
+    if (color) return color;
     const scheme = win.getComputedStyle(el.ownerDocument.documentElement).colorScheme || "";
     return scheme.includes("dark") ? new Color(0.11, 0.11, 0.11) : new Color(1, 1, 1);
   }
@@ -374,6 +456,18 @@
       this.elements = new Map();         // id -> { ref, css }
       this.elementIds = new WeakMap();
       this.fixes = new Map();
+      this.blendSelectors = [];          // valid selectors of top-level rules with a darkening blend mode
+      this.blendQuery = INLINE_BLEND;    // those and inline blends, as one selector list
+      this.darkBgSelectors = "";         // :is() of top-level rules whose background we darken
+      this.inlineDarkBg = new WeakSet(); // elements whose inline background we darken
+      this.blendChecked = new WeakSet(); // elements given an override (or framed by one)
+      this.blendWaiting = new Set();     // not blended now, not laid out, or not on a backdrop of ours
+      this.blendAdded = [];              // subtrees added since the last pass
+      this.blendScan = SCAN.document;    // what the next pass looks at (SCAN)
+      // Override target -> { kind, mode, images: Set of WeakRefs to the photos that depend on it }.
+      // Re-decided on full passes. Keys are strong: a box that left stays until the next full
+      // pass (the 5 s poll) drops it.
+      this.blends = new Map();
       this.svgColours = new WeakMap();
       this.stats = { rules: 0, variables: 0, dropped: 0 };
       this.active = false;
@@ -382,7 +476,7 @@
 
     newOut() {
       return {
-        root: "", imports: [], stats: { rules: 0, variables: 0, dropped: 0 },
+        root: "", imports: [], findings: newFindings(), stats: { rules: 0, variables: 0, dropped: 0 },
         scope: this.shadow ? (s) => s : scoped, mirrorBody: !this.shadow,
       };
     }
@@ -421,6 +515,7 @@
         const inner = imp.styleSheet ? await this.copySheet(imp.styleSheet) : null;
         if (inner) {
           out.root += inner.root;
+          addFindings(out.findings, inner.findings);
           const media = imp.media && imp.media.mediaText;
           out.css = (media ? `@media ${media}{${inner.css}}` : inner.css) + out.css;
           for (const k in out.stats) out.stats[k] += inner.stats[k];
@@ -448,6 +543,7 @@
           const media = m[2].trim();
           out.css += media ? `@media ${media}{${inner.css}}` : inner.css;
           out.root += inner.root;
+          addFindings(out.findings, inner.findings);
         }
       }
       const parser = this.doc.implementation.createHTMLDocument("");
@@ -490,17 +586,24 @@
       return result;
     }
 
+    /** An element's dark declarations from its inline style and colour attributes: { decls, darkensBackground }. */
     elementRule(el) {
       const decls = [];
+      let darkensBackground = false;
       if (el.hasAttribute("style") && el.style && el.style.length) {
-        decls.push(...darkDeclarations(el.style, this.stats, true));
+        const inline = darkDeclarations(el.style, this.stats, true);
+        decls.push(...inline.decls);
+        darkensBackground = inline.darkensBackground;
       }
       const tag = el.localName;
       const attr = (name, prop, role) => {
         const v = el.getAttribute(name);
         if (!v) return;
         const c = parseColor(v) || (/^[0-9a-f]{6}$/i.test(v) ? parseColor("#" + v) : null);
-        if (c) decls.push(`${prop}:${c.adjusted(role).css()}`);
+        if (!c) return;
+        const dark = c.adjusted(role);
+        if (BACKGROUND.test(prop) && dark !== c) darkensBackground = true;
+        decls.push(`${prop}:${dark.css()}`);
       };
       if (el.hasAttribute("bgcolor")) attr("bgcolor", "background-color", "bg");
       if (tag === "font") attr("color", "color", "text");
@@ -509,12 +612,13 @@
         attr("fill", "fill", "text");
         attr("stroke", "stroke", "text");
       }
-      return decls;
+      return { decls, darkensBackground };
     }
 
     /** Updates one element's override. Returns true if the dark styles changed. */
     updateElement(el) {
-      const decls = this.elementRule(el);
+      const { decls, darkensBackground } = this.elementRule(el);
+      if (darkensBackground) this.inlineDarkBg.add(el); else this.inlineDarkBg.delete(el);
       let id = this.elementIds.get(el);
       if (!decls.length) {
         if (!id) return false;
@@ -550,6 +654,7 @@
       const started = performance.now();
       this.stats = { rules: 0, variables: 0, dropped: 0 };
       let root = "", css = "", sheets = 0;
+      const findings = newFindings();
       const list = this.sheets().filter((sheet) => !sheet.disabled);
       const outs = await Promise.all(list.map((sheet) => this.copySheet(sheet)));
       for (let i = 0; i < list.length; i++) {
@@ -557,10 +662,12 @@
         if (!out) continue;
         sheets++;
         root += out.root;
+        addFindings(findings, out.findings);
         const media = sheet.media && sheet.media.mediaText;
         css += media && media !== "all" ? `@media ${media}{${out.css}}` : out.css;
         for (const k in out.stats) this.stats[k] += out.stats[k];
       }
+      this.setBlendSelectors(new Set(findings.blend), new Set(findings.darkBg));
       this.status.sheets = sheets;
       Object.assign(this.status, this.stats);
       this.status.buildMs = Math.round(performance.now() - started);
@@ -576,6 +683,7 @@
         parts.push(entry.css);
       }
       this.status.inline = parts.length;
+      if (this.blends.size) parts.push(this.blendRules());
       return `@media screen{${parts.join("")}${[...this.fixes.values()].join("")}}`;
     }
 
@@ -645,6 +753,7 @@
     async apply() {
       if (this.sheetsDirty) {
         this.sheetsDirty = false;
+        this.blendScan = Math.max(this.blendScan, SCAN.document);  // the selectors may have changed
         const css = await this.buildSheets();
         if (!this.active) return;
         this.setStyle(STYLE_ID, css);
@@ -657,6 +766,12 @@
         this.doc.documentElement.setAttribute(GATE_ATTR, "");
         this.dropPlaceholder();  // the real dark styles are in place now
         if (this.status.darkAtMs === undefined) this.status.darkAtMs = Math.round(performance.now());
+      }
+      // Same microtask, so a blended photo never shows up dark.
+      if (this.active && !this.shadow) {
+        const scan = this.blendScan;
+        this.blendScan = SCAN.added;
+        if (this.checkBlends(scan)) { this.dynamicDirty = false; this.setStyle(DYNAMIC_ID, this.buildDynamic()); }
       }
     }
 
@@ -728,8 +843,15 @@
         this.doc.documentElement.removeAttribute(GATE_ATTR);
         for (const id of [STYLE_ID, DYNAMIC_ID]) { const el = this.doc.getElementById(id); if (el) el.remove(); }
       }
-      for (const el of this.root.querySelectorAll(`[${ID_ATTR}],[${FIX_ATTR}]`)) { el.removeAttribute(ID_ATTR); el.removeAttribute(FIX_ATTR); }
+      for (const el of this.root.querySelectorAll(`[${ID_ATTR}],[${FIX_ATTR}],[${BLEND_ATTR}]`)) {
+        el.removeAttribute(ID_ATTR); el.removeAttribute(FIX_ATTR); el.removeAttribute(BLEND_ATTR);
+      }
       this.elements.clear();
+      this.blends.clear();
+      this.blendChecked = new WeakSet();
+      this.blendWaiting.clear();
+      this.blendAdded = [];
+      this.blendScan = SCAN.document;
       this.elementIds = new WeakMap();
       this.fixes.clear();
       this.status = { state };
@@ -758,6 +880,7 @@
               if (isSheetNode(n) || n.querySelector("style,link[rel~=stylesheet]")) sheets = true;
               if (this.scanElements(n)) dynamic = true;
               this.discoverShadows(n);
+              if (!this.shadow) this.blendAdded.push(n);
               added++;
             }
             for (const n of r.removedNodes) {
@@ -766,7 +889,7 @@
             }
           }
         }
-        if (sheets || dynamic) this.schedule({ sheets, dynamic });
+        if (sheets || dynamic || added) this.schedule({ sheets, dynamic });  // added: checkBlends
         if (added > 20 && !this.shadow) this.scheduleSafetyNet(1000);
       });
       this.observer.observe(this.root, {
@@ -776,7 +899,15 @@
       if (!this.listening) {
         this.listening = true;
         // Stylesheets that finish loading after we started.
-        this.root.addEventListener("load", (e) => { if (this.active && e.target.localName === "link") this.schedule({ sheets: true }); }, true);
+        this.root.addEventListener("load", (e) => {
+          if (!this.active) return;
+          if (e.target.localName === "link") this.schedule({ sheets: true });
+          else if (e.target.localName === "img" && this.blendWaiting.delete(e.target)) {
+            // A photo set aside before it was laid out: look at it, and only it, again.
+            this.blendAdded.push(e.target);
+            this.schedule();
+          }
+        }, true);
       }
       // Rules added with insertRule() (CSS-in-JS) don't show up as DOM mutations.
       if (this.shadow) return;  // the document's poll covers its shadow roots
@@ -791,6 +922,7 @@
     }
 
     pollOnce() {
+      if (!this.shadow) { this.blendScan = SCAN.full; this.schedule(); }  // checkBlends: a class may have changed a blend or a backdrop
       for (const child of this.children.values()) if (child.active) child.pollOnce();
       {
         if (!this.shadow || this.root.host.isConnected) this.discoverShadows(this.root);
@@ -802,6 +934,192 @@
           if (!cached || cached.count !== count) { this.schedule({ sheets: true }, 0); return; }
         }
       }
+    }
+
+    // Blended images ------------------------------------------------------------------------
+
+    /**
+     * Elements drawn with a darkening blend mode (multiply...) over a background we darkened: a
+     * product photo on white in a grey box, whose white takes the box's grey. On our dark box the
+     * whole photo turns nearly black. If the photo fills its box, the box holds no text and the
+     * mode leaves a photo on white as it is, the box is made white; otherwise the element is drawn
+     * without the blend. Backdrops the site made dark itself are left alone (see darkenedByUs).
+     * Full passes (the poll) decide each override again, so it follows the page:
+     * its blend, its box. Returns true if the overrides changed.
+     */
+    checkBlends(scan) {
+      const started = performance.now();
+      try { return this.checkBlendsPass(scan); } finally {
+        // Runs before paint on every batch of DOM changes: time and memory are watched (popup Details).
+        const ms = Math.round((performance.now() - started) * 10) / 10;
+        const st = this.status;
+        st.blendRuns = (st.blendRuns || 0) + 1;
+        st.blendMs = ms;
+        st.blendMaxMs = Math.max(st.blendMaxMs || 0, ms);
+        st.blends = this.blends.size;
+        st.blendCssBytes = this.blends.size ? this.blendRules().length : 0;
+        st.blendWaiting = this.blendWaiting.size;
+        st.blendSelectors = this.blendSelectors.length;
+      }
+    }
+
+    /** Keeps the selectors a query can use; a stylesheet may hold ones it can't (:host, pseudo-elements). */
+    setBlendSelectors(blend, darkBg) {
+      const probe = this.doc.createDocumentFragment();
+      const valid = (sel) => {
+        try { probe.querySelector(sel); return true; } catch (e) {
+          if (e.name !== "SyntaxError") throw e;
+          this.status.blendSelectorsSkipped = (this.status.blendSelectorsSkipped || 0) + 1;
+          return false;
+        }
+      };
+      this.blendSelectors = [...blend].filter(valid);
+      this.blendQuery = [...this.blendSelectors, INLINE_BLEND].join(",");
+      // :is() takes a forgiving list: one selector it can't match doesn't void the others.
+      this.darkBgSelectors = darkBg.size ? `:is(${[...darkBg].join(",")})` : "";
+    }
+
+    /**
+     * The two override rules, shared by every element marked with their kind. Plain on purpose:
+     * conditions on the page's blend selectors (:has(:is(...))) cost about 500 ms a batch with 200
+     * blend rules (tests/pages/blendgrid.html); full passes take an override off instead.
+     */
+    blendRules() {
+      return `${GATE} [${BLEND_ATTR}="frame"]{background-color:${BLEND_NEUTRAL} !important}`
+        + `${GATE} [${BLEND_ATTR}="unblend"]{mix-blend-mode:normal !important}`;
+    }
+
+    checkBlendsPass(scan) {
+      const query = this.blendQuery;
+      let changed = scan === SCAN.full ? this.reviewBlends() : false;
+      // After a rebuild a waiting element's backdrop may be ours now: look at those again too.
+      const candidates = new Set(scan >= SCAN.document ? this.blendWaiting : []);
+      const consider = (el) => { if (!this.blendChecked.has(el) && !this.blendWaiting.has(el)) candidates.add(el); };
+      const roots = scan >= SCAN.document ? [this.doc] : this.blendAdded.filter((n) => n.isConnected);
+      this.blendAdded = [];
+      for (const root of roots) {
+        if (root.nodeType === 1 && root.matches(query)) consider(root);
+        for (const el of root.querySelectorAll(query)) consider(el);
+      }
+      // The style and layout the browser owes before paint (after a rebuild: the whole page), paid
+      // by the first read: timed apart, since it isn't the check's own work.
+      if (candidates.size) {
+        const t = performance.now();
+        this.doc.documentElement.getBoundingClientRect();
+        this.status.blendLayoutMs = Math.round(performance.now() - t);
+      }
+      // Read everything first, then write: an override written between two reads would make the
+      // next read restyle the page (about 1 ms a photo on philips.ch).
+      const verdicts = [...candidates].map((el) => [el, this.blendVerdict(el, null)]);
+      for (const [el, verdict] of verdicts) {
+        if (verdict === WAIT) { this.blendWaiting.add(el); continue; }
+        this.blendWaiting.delete(el);
+        this.blendChecked.add(el);
+        changed = this.addBlendOverride(el, verdict) || changed;
+      }
+      return changed;
+    }
+
+    /**
+     * How to show one element: WAIT (look again on a later pass), or { target, kind, mode }.
+     * entry: its override, if any. Our "unblend" hides the page's blend from getComputedStyle:
+     * while the page's rules still match, the mode it had when we decided stands. That is rule
+     * matching, the same approximation as darkenedByUs: a rule that matches but doesn't apply now
+     * (@media, :hover) keeps the override, which then only draws the photo as the page would.
+     */
+    blendVerdict(el, entry) {
+      const { doc, win } = this;
+      const hidden = entry && entry.kind === "unblend";
+      const mode = hidden ? (el.matches(this.blendQuery) ? entry.mode : "normal") : win.getComputedStyle(el).mixBlendMode;
+      // Not blended now (a media query or class may switch it on), or not laid out yet (a lazy image).
+      if (!DARKENING.test(mode)) return WAIT;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return WAIT;
+      const { box, image, gradient } = backdrop(composedParent(el), win);
+      // Not on a background we darkened (a picture, or a colour of the site's own): a later
+      // stylesheet or class may change that.
+      if (image || !box || !this.darkenedByUs(box)) return WAIT;
+      const page = box === doc.body || box === doc.documentElement;
+      // A gradient box keeps its gradient, and color-burn has no neutral backdrop: drop the blend.
+      const frame = !page && !gradient && WHITE_KEEPS_PHOTO.test(mode) && this.framesOnly(box, r);
+      return frame ? { target: box, kind: "frame", mode } : { target: el, kind: "unblend", mode };
+    }
+
+    /**
+     * True if the background `box` shows comes from our dark copy: a rule of ours darkens a
+     * background on it, its inline style was darkened, or it is <html> (our page default).
+     * Not exact, and on purpose: the rule need not be the one the cascade picks, nor apply now
+     * (@media, :hover), and any var() background counts as darkened, since which value a var()
+     * holds depends on the element. Telling exactly would mean restyling the page without our
+     * copy. So a box the site made dark can count as ours: its photo is then shown (on white, or
+     * without the blend), where the site's own multiply on dark crushed it.
+     */
+    darkenedByUs(box) {
+      if (box === this.doc.documentElement || this.inlineDarkBg.has(box)) return true;
+      return !!this.darkBgSelectors && box.matches(this.darkBgSelectors);
+    }
+
+    addBlendOverride(image, { target, kind, mode }) {
+      const known = this.blends.get(target);
+      if (known) { known.images.add(new WeakRef(image)); return false; }  // a box framing several photos
+      target.setAttribute(BLEND_ATTR, kind);
+      this.blendChecked.add(target);
+      this.blends.set(target, { kind, mode, images: new Set([new WeakRef(image)]) });
+      return true;
+    }
+
+    /**
+     * Decides every override again from the facts it was made from (a photo depending on it still
+     * blends, its box is still ours, still filled, still without text). A photo for which they no
+     * longer hold stops depending on it and is decided afresh on this pass; an override no photo
+     * depends on is dropped. Reads all first, then writes. Forgets waiting elements that left.
+     */
+    reviewBlends() {
+      for (const el of this.blendWaiting) if (!el.isConnected) this.blendWaiting.delete(el);
+      const reviews = [...this.blends].map(([target, entry]) => [target, entry, [...entry.images].map((ref) => {
+        const image = ref.deref();
+        const live = target.isConnected && image && image.isConnected;
+        const verdict = live ? this.blendVerdict(image, entry) : WAIT;
+        return { ref, image, holds: verdict !== WAIT && verdict.target === target && verdict.kind === entry.kind };
+      })]);
+      let changed = false;
+      for (const [target, entry, photos] of reviews) {
+        for (const { ref, image, holds } of photos) {
+          if (holds) continue;
+          entry.images.delete(ref);
+          if (image) this.blendChecked.delete(image);
+        }
+        if (entry.images.size) continue;
+        this.blends.delete(target);
+        target.removeAttribute(BLEND_ATTR);
+        this.blendChecked.delete(target);
+        this.status.blendsDropped = (this.status.blendsDropped || 0) + 1;
+        changed = true;
+      }
+      return changed;
+    }
+
+    /**
+     * True if the image covers the whole box (on the device pixel grid) and the box holds no
+     * visible text. Measured on philips.ch: each of its 50 boxes that only frame a photo has the
+     * photo's size exactly; its boxes with text are 50 times larger than their photo or more.
+     */
+    framesOnly(box, r) {
+      const b = box.getBoundingClientRect();
+      const px = (v) => Math.round(v * this.win.devicePixelRatio);
+      if (px(r.left) > px(b.left) || px(r.top) > px(b.top) || px(r.right) < px(b.right) || px(r.bottom) < px(b.bottom)) return false;
+      const walker = this.doc.createTreeWalker(box, this.win.NodeFilter.SHOW_TEXT);
+      for (let n; (n = walker.nextNode());) {
+        if (!n.data.trim()) continue;
+        const p = n.parentElement;
+        if (!p || p.closest("style,script,noscript,template")) continue;
+        if (!p.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const colour = parseColor(this.win.getComputedStyle(p).color);
+        if (colour && colour.a === 0) continue;
+        const pr = p.getBoundingClientRect();
+        if (pr.width > VISUALLY_HIDDEN_PX && pr.height > VISUALLY_HIDDEN_PX) return false;
+      }
+      return true;
     }
 
     // Readability safety net --------------------------------------------------------------
